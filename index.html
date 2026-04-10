@@ -1,0 +1,994 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="theme-color" content="#d96b4e">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon-192.png">
+<title>Iron Log</title>
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<style>
+*{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{font-family:'DM Sans',sans-serif;overflow:hidden;height:100dvh}
+input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}
+input[type=number]{-moz-appearance:textfield}
+::-webkit-scrollbar{display:none}
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.9/babel.min.js"></script>
+<script>
+// Polyfill window.storage to use localStorage
+window.storage = {
+  async get(key) {
+    const v = localStorage.getItem(key);
+    return v !== null ? { key, value: v } : null;
+  },
+  async set(key, value, shared) {
+    localStorage.setItem(key, value);
+    return { key, value };
+  },
+  async delete(key) {
+    localStorage.removeItem(key);
+    return { key, deleted: true };
+  },
+  async list(prefix, shared) {
+    const keys = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k.startsWith(prefix)) keys.push(k);
+    }
+    return { keys };
+  }
+};
+</script>
+<script type="text/babel" data-type="module">
+import { useState, useEffect, useCallback } from "react";
+
+const STORAGE_KEY = "gaz-ironlog-v5";
+const CUSTOM_KEY = "gaz-ironlog-custom";
+const WEIGHT_KEY = "gaz-ironlog-bodyweight";
+const PREFS_KEY = "gaz-ironlog-prefs";
+
+const DEFAULT_GROUPS = {
+  Chest: { emoji: "🫁", exercises: ["Bench Press","Incline Bench","Dumbbell Fly","Push Ups","Cable Crossover"] },
+  Back: { emoji: "🏋️", exercises: ["Deadlift","Pull Ups","Barbell Row","Lat Pulldown","Seated Row"] },
+  Legs: { emoji: "🦵", exercises: ["Squat","Leg Press","Lunges","Leg Curl","Calf Raise","Romanian Deadlift"] },
+  Shoulders: { emoji: "💪", exercises: ["Overhead Press","Lateral Raise","Front Raise","Face Pull","Shrugs"] },
+  Arms: { emoji: "💪", exercises: ["Bicep Curl","Tricep Dip","Hammer Curl","Skull Crusher","Preacher Curl"] },
+  Core: { emoji: "🎯", exercises: ["Plank","Crunches","Leg Raise","Russian Twist","Ab Wheel"] },
+  Cardio: { emoji: "🏃", exercises: ["Running","Cycling","Jump Rope","Rowing","Stair Climber"] },
+};
+
+const fmtDate = (d) => {
+  const dt = new Date(d);
+  const now = new Date();
+  const y = new Date();
+  y.setDate(now.getDate() - 1);
+  if (dt.toDateString() === now.toDateString()) return "Today";
+  if (dt.toDateString() === y.toDateString()) return "Yesterday";
+  return dt.toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short", year: "numeric" });
+};
+const fmtShort = (d) => new Date(d).toLocaleDateString("en-IN", { day: "numeric", month: "short" });
+const dayKey = (d) => new Date(d).toISOString().slice(0, 10);
+
+const generateDemo = () => {
+  const w = [];
+  const configs = [
+    { ago: 14, sets: [{ r: 10, w: 40 }, { r: 10, w: 40 }, { r: 8, w: 45 }] },
+    { ago: 11, sets: [{ r: 10, w: 45 }, { r: 8, w: 50 }, { r: 6, w: 55 }] },
+    { ago: 7, sets: [{ r: 10, w: 50 }, { r: 8, w: 55 }, { r: 6, w: 60 }] },
+    { ago: 4, sets: [{ r: 10, w: 50 }, { r: 10, w: 55 }, { r: 8, w: 60 }, { r: 5, w: 65 }] },
+    { ago: 1, sets: [{ r: 10, w: 55 }, { r: 8, w: 60 }, { r: 6, w: 65 }, { r: 4, w: 70 }] },
+  ];
+  configs.forEach(({ ago, sets }) => {
+    const d = new Date(); d.setDate(d.getDate() - ago); d.setHours(10, 0, 0, 0);
+    w.push({
+      id: d.getTime(), date: d.toISOString(),
+      exercises: [{
+        id: d.getTime() + 1, name: "Bench Press", group: "Chest", isCardio: false,
+        sets: sets.map((s, i) => ({ id: d.getTime() + 10 + i, reps: s.r, weight: s.w, note: "" })),
+      }],
+    });
+  });
+  return w;
+};
+
+const calcStreak = (workouts) => {
+  if (!workouts.length) return 0;
+  const ds = new Set(workouts.map(w => dayKey(w.date)));
+  let s = 0;
+  const d = new Date();
+  if (!ds.has(dayKey(d))) {
+    d.setDate(d.getDate() - 1);
+    if (!ds.has(dayKey(d))) return 0;
+  }
+  while (ds.has(dayKey(d))) { s++; d.setDate(d.getDate() - 1); }
+  return s;
+};
+
+const checkPR = (workouts, exerciseName, newWeight, currentWorkoutId) => {
+  let prevBest = 0;
+  workouts.forEach(w => {
+    if (w.id === currentWorkoutId) return;
+    w.exercises.filter(e => e.name === exerciseName).forEach(e => {
+      e.sets.forEach(s => { if ((s.weight || 0) > prevBest) prevBest = s.weight; });
+    });
+  });
+  return newWeight > prevBest && prevBest > 0;
+};
+
+// ━━━ THEMING ━━━
+const lightTheme = {
+  bg: "#f5f3ef", card: "#ffffff", border: "#e4e0d9", text: "#1e1e2e", sub: "#8a8680",
+  accent: "#d96b4e", accentLt: "#d96b4e12", accentMd: "#d96b4e30",
+  green: "#4a8072", greenLt: "#4a807218", danger: "#c0392b",
+};
+const darkTheme = {
+  bg: "#111118", card: "#1a1a24", border: "#2a2a3a", text: "#e8e8f0", sub: "#7a7a90",
+  accent: "#e07a5f", accentLt: "#e07a5f18", accentMd: "#e07a5f35",
+  green: "#6bbd99", greenLt: "#6bbd9920", danger: "#ff5252",
+};
+
+const BackArrow = ({ color }) => (
+  <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth="2.2" strokeLinecap="round">
+    <path d="M19 12H5M12 19l-7-7 7-7" />
+  </svg>
+);
+const Chevron = ({ color }) => (
+  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth="2.5" strokeLinecap="round">
+    <path d="M9 18l6-6-6-6" />
+  </svg>
+);
+
+export default function App() {
+  const [data, setData] = useState({ workouts: [] });
+  const [customData, setCustomData] = useState({ groups: {}, cardioGroups: ["Cardio"] });
+  const [bodyWeights, setBodyWeights] = useState([]);
+  const [dark, setDark] = useState(false);
+  const [screen, setScreen] = useState("home");
+  const [loading, setLoading] = useState(true);
+  const [viewDay, setViewDay] = useState(null);
+  const [editCtx, setEditCtx] = useState(null);
+  const [setDraft, setSetDraft] = useState({ reps: "10", weight: "", duration: "30", note: "" });
+  const [selectedGroup, setSelectedGroup] = useState(null);
+  const [customName, setCustomName] = useState("");
+  const [addingCustomTo, setAddingCustomTo] = useState(null);
+  const [addingGroup, setAddingGroup] = useState(false);
+  const [newGroupName, setNewGroupName] = useState("");
+  const [newGroupIsCardio, setNewGroupIsCardio] = useState(false);
+  const [editingSet, setEditingSet] = useState(null);
+  const [toast, setToast] = useState(null);
+  const [userName, setUserName] = useState("");
+  const [nameInput, setNameInput] = useState("");
+  const [friends, setFriends] = useState([]);
+  const [pickedEx, setPickedEx] = useState(null);
+  const [homeTab, setHomeTab] = useState("train");
+  const [prBanner, setPrBanner] = useState(null);
+  const [bwInput, setBwInput] = useState("");
+
+  const t = dark ? darkTheme : lightTheme;
+
+  const allGroups = {};
+  Object.entries(DEFAULT_GROUPS).forEach(([g, { emoji, exercises }]) => {
+    allGroups[g] = { emoji, exercises: [...exercises] };
+  });
+  Object.entries(customData.groups).forEach(([g, exs]) => {
+    if (allGroups[g]) {
+      exs.forEach(e => { if (!allGroups[g].exercises.includes(e)) allGroups[g].exercises.push(e); });
+    } else {
+      allGroups[g] = { emoji: "🏷️", exercises: [...exs] };
+    }
+  });
+  const isCardioGroup = (g) => customData.cardioGroups.includes(g);
+
+  useEffect(() => {
+    (async () => {
+      try { const r = await window.storage.get("ironlog-username"); if (r?.value) setUserName(r.value); } catch (e) {}
+      try { const r = await window.storage.get(CUSTOM_KEY); if (r?.value) setCustomData(JSON.parse(r.value)); } catch (e) {}
+      try { const r = await window.storage.get(WEIGHT_KEY); if (r?.value) setBodyWeights(JSON.parse(r.value)); } catch (e) {}
+      try { const r = await window.storage.get(PREFS_KEY); if (r?.value) { const p = JSON.parse(r.value); if (p.dark) setDark(true); } } catch (e) {}
+      try {
+        const r = await window.storage.get(STORAGE_KEY);
+        if (r?.value) {
+          const p = JSON.parse(r.value);
+          if (p.workouts?.length > 0) { setData(p); setLoading(false); return; }
+        }
+      } catch (e) {}
+      const d = { workouts: generateDemo() };
+      setData(d);
+      try { await window.storage.set(STORAGE_KEY, JSON.stringify(d)); } catch (e) {}
+      setLoading(false);
+    })();
+  }, []);
+
+  const save = useCallback(async (next) => {
+    setData(next);
+    try { await window.storage.set(STORAGE_KEY, JSON.stringify(next)); } catch (e) {}
+  }, []);
+  const saveCustom = useCallback(async (next) => {
+    setCustomData(next);
+    try { await window.storage.set(CUSTOM_KEY, JSON.stringify(next)); } catch (e) {}
+  }, []);
+  const saveBW = useCallback(async (next) => {
+    setBodyWeights(next);
+    try { await window.storage.set(WEIGHT_KEY, JSON.stringify(next)); } catch (e) {}
+  }, []);
+  const savePrefs = useCallback(async (d) => {
+    try { await window.storage.set(PREFS_KEY, JSON.stringify({ dark: d })); } catch (e) {}
+  }, []);
+  const flash = (m) => { setToast(m); setTimeout(() => setToast(null), 2000); };
+  const toggleDark = () => { const n = !dark; setDark(n); savePrefs(n); };
+
+  const todayK = dayKey(new Date());
+  const ensureToday = () => {
+    const existing = data.workouts.find(w => dayKey(w.date) === todayK);
+    if (existing) return { id: existing.id, workouts: data.workouts };
+    const w = { id: Date.now(), date: new Date().toISOString(), exercises: [] };
+    return { id: w.id, workouts: [w, ...data.workouts] };
+  };
+
+  const addExercise = (name, group) => {
+    const isCardio = isCardioGroup(group);
+    const { id: todayId, workouts } = ensureToday();
+    const todayW = workouts.find(w => w.id === todayId);
+    const existing = todayW.exercises.find(e => e.name === name);
+    if (existing) {
+      save({ workouts });
+      setEditCtx({ workoutId: todayId, exerciseId: existing.id });
+      setScreen("sets"); setSelectedGroup(null);
+      setSetDraft({ reps: "10", weight: "", duration: "30", note: "" });
+      flash(name + " — opening"); return;
+    }
+    const ex = { id: Date.now(), name, group, isCardio, sets: [] };
+    save({ workouts: workouts.map(w => w.id === todayId ? { ...w, exercises: [...w.exercises, ex] } : w) });
+    setEditCtx({ workoutId: todayId, exerciseId: ex.id });
+    setScreen("sets"); setSelectedGroup(null);
+    setSetDraft({ reps: "10", weight: "", duration: "30", note: "" });
+    flash(name + " added");
+  };
+
+  const addCustomToGroup = (group) => {
+    const n = customName.trim(); if (!n) return;
+    const next = { ...customData, groups: { ...customData.groups } };
+    if (!next.groups[group]) next.groups[group] = [];
+    if (!next.groups[group].includes(n)) next.groups[group].push(n);
+    saveCustom(next); addExercise(n, group); setCustomName(""); setAddingCustomTo(null);
+  };
+
+  const addNewGroup = () => {
+    const n = newGroupName.trim(); if (!n) return;
+    const next = { ...customData, groups: { ...customData.groups, [n]: customData.groups[n] || [] } };
+    if (newGroupIsCardio && !next.cardioGroups.includes(n)) next.cardioGroups = [...next.cardioGroups, n];
+    saveCustom(next); setNewGroupName(""); setAddingGroup(false); setNewGroupIsCardio(false); setSelectedGroup(n); flash(n + " created");
+  };
+
+  const getFreshEx = () => {
+    if (!editCtx) return null;
+    return data.workouts.find(w => w.id === editCtx.workoutId)?.exercises.find(e => e.id === editCtx.exerciseId) || null;
+  };
+
+  const addSet = () => {
+    const ex = getFreshEx(); if (!ex) return;
+    const newWeight = parseFloat(setDraft.weight) || 0;
+    const s = ex.isCardio
+      ? { id: Date.now(), duration: parseInt(setDraft.duration) || 0, note: setDraft.note }
+      : { id: Date.now(), reps: parseInt(setDraft.reps) || 0, weight: newWeight, note: setDraft.note };
+    if (!ex.isCardio && newWeight > 0 && checkPR(data.workouts, ex.name, newWeight, editCtx.workoutId)) {
+      setPrBanner(ex.name); setTimeout(() => setPrBanner(null), 3000);
+    }
+    save({
+      workouts: data.workouts.map(w => w.id === editCtx.workoutId
+        ? { ...w, exercises: w.exercises.map(e => e.id === ex.id ? { ...e, sets: [...e.sets, s] } : e) } : w)
+    });
+    setSetDraft(p => ({ ...p, note: "" })); flash("Set logged");
+  };
+
+  const updateSet = (setId, updates) => {
+    const ex = getFreshEx(); if (!ex) return;
+    save({
+      workouts: data.workouts.map(w => w.id === editCtx.workoutId
+        ? { ...w, exercises: w.exercises.map(e => e.id === ex.id ? { ...e, sets: e.sets.map(s => s.id === setId ? { ...s, ...updates } : s) } : e) } : w)
+    });
+    setEditingSet(null); flash("Updated");
+  };
+
+  const removeSet = (setId) => {
+    const ex = getFreshEx(); if (!ex) return;
+    save({
+      workouts: data.workouts.map(w => w.id === editCtx.workoutId
+        ? { ...w, exercises: w.exercises.map(e => e.id === ex.id ? { ...e, sets: e.sets.filter(s => s.id !== setId) } : e) } : w)
+    });
+    if (editingSet?.setId === setId) setEditingSet(null);
+  };
+
+  const removeExercise = (wId, eId) => {
+    save({
+      workouts: data.workouts.map(w => w.id === wId ? { ...w, exercises: w.exercises.filter(e => e.id !== eId) } : w)
+        .filter(w => w.exercises.length > 0)
+    });
+    if (editCtx?.exerciseId === eId) { setEditCtx(null); setScreen("dayDetail"); }
+  };
+
+  const getProgress = (name) => {
+    const pts = [];
+    data.workouts.forEach(w => {
+      w.exercises.filter(e => e.name === name).forEach(e => {
+        if (e.sets.length > 0) {
+          if (e.isCardio) {
+            pts.push({ date: w.date, value: e.sets.reduce((a, s) => a + (s.duration || 0), 0), isCardio: true });
+          } else {
+            const best = Math.max(...e.sets.map(s => s.weight || 0));
+            pts.push({
+              date: w.date, bestWeight: best,
+              volume: e.sets.reduce((a, s) => a + s.reps * (s.weight || 0), 0),
+              totalReps: e.sets.reduce((a, s) => a + s.reps, 0),
+              sets: e.sets.length,
+            });
+          }
+        }
+      });
+    });
+    pts.sort((a, b) => new Date(a.date) - new Date(b.date));
+    return pts;
+  };
+
+  const sortedWorkouts = [...data.workouts].sort((a, b) => {
+    const aT = dayKey(a.date) === todayK;
+    const bT = dayKey(b.date) === todayK;
+    if (aT && !bT) return -1;
+    if (!aT && bT) return 1;
+    return new Date(b.date) - new Date(a.date);
+  });
+
+  const exportData = () => {
+    const b = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(b);
+    a.download = "ironlog-" + todayK + ".json";
+    a.click();
+    flash("Exported!");
+  };
+
+  const logBodyWeight = () => {
+    const w = parseFloat(bwInput); if (!w) return;
+    const updated = bodyWeights.filter(b => b.date !== todayK);
+    updated.push({ date: todayK, weight: w });
+    updated.sort((a, b) => new Date(a.date) - new Date(b.date));
+    saveBW(updated); setBwInput(""); flash(w + " kg logged");
+  };
+
+  useEffect(() => {
+    if (!userName || data.workouts.length === 0) return;
+    const bestLifts = {};
+    data.workouts.forEach(w => w.exercises.forEach(e => {
+      if (!e.isCardio && e.sets.length > 0) {
+        const b = Math.max(...e.sets.map(s => s.weight || 0));
+        if (!bestLifts[e.name] || b > bestLifts[e.name]) bestLifts[e.name] = b;
+      }
+    }));
+    const payload = JSON.stringify({ name: userName, bestLifts, totalSessions: data.workouts.length, updated: new Date().toISOString() });
+    (async () => { try { await window.storage.set("ironlog-friend:" + userName, payload, true); } catch (e) {} })();
+  }, [data, userName]);
+
+  const loadFriends = async () => {
+    const results = [];
+    // Always include self
+    if (userName && data.workouts.length > 0) {
+      const bestLifts = {};
+      data.workouts.forEach(w => w.exercises.forEach(e => {
+        if (!e.isCardio && e.sets.length > 0) {
+          const b = Math.max(...e.sets.map(s => s.weight || 0));
+          if (!bestLifts[e.name] || b > bestLifts[e.name]) bestLifts[e.name] = b;
+        }
+      }));
+      results.push({ name: userName, bestLifts, totalSessions: data.workouts.length });
+    }
+    // Try loading shared data from others
+    try {
+      const keys = await window.storage.list("ironlog-friend:", true);
+      if (keys?.keys) {
+        for (const key of keys.keys) {
+          try {
+            const r = await window.storage.get(key, true);
+            if (r?.value) {
+              const parsed = JSON.parse(r.value);
+              // Don't duplicate self
+              if (!results.find(x => x.name === parsed.name)) {
+                results.push(parsed);
+              }
+            }
+          } catch (e) {}
+        }
+      }
+    } catch (e) {}
+    setFriends(results);
+  };
+
+  const saveName = async () => {
+    const n = nameInput.trim(); if (!n) return;
+    setUserName(n);
+    try { await window.storage.set("ironlog-username", n); } catch (e) {}
+    setNameInput(""); flash("Hi " + n + "!");
+  };
+
+  const getWeeklySummary = () => {
+    const now = new Date();
+    const weeks = [];
+    for (let i = 0; i < 4; i++) {
+      const end = new Date(now); end.setDate(end.getDate() - i * 7);
+      const start = new Date(end); start.setDate(start.getDate() - 6);
+      let sessions = 0, totalSets = 0, totalVol = 0;
+      data.workouts.forEach(w => {
+        const d = new Date(w.date);
+        if (d >= start && d <= end) {
+          sessions++;
+          w.exercises.forEach(e => {
+            totalSets += e.sets.length;
+            e.sets.forEach(s => { totalVol += ((s.reps || 0) * (s.weight || 0)); });
+          });
+        }
+      });
+      weeks.push({ label: fmtShort(start) + " - " + fmtShort(end), sessions, totalSets, totalVol });
+    }
+    return weeks.reverse();
+  };
+
+  if (loading) {
+    return (
+      <div style={{ display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", height: "100vh", background: t.bg }}>
+        <div style={{ width: 30, height: 30, borderRadius: "50%", background: t.accent }} />
+        <p style={{ fontSize: 14, color: t.sub, marginTop: 12 }}>Loading...</p>
+      </div>
+    );
+  }
+
+  const streak = calcStreak(data.workouts);
+
+  // ━━━ Common styles ━━━
+  const S = {
+    app: { fontFamily: "'DM Sans','Nunito',sans-serif", background: t.bg, color: t.text, minHeight: "100vh", maxWidth: 480, margin: "0 auto", display: "flex", flexDirection: "column", position: "relative", transition: "background 0.3s" },
+    topBar: { display: "flex", alignItems: "center", padding: "14px 16px 10px", position: "sticky", top: 0, background: t.bg, zIndex: 10, borderBottom: "1px solid " + t.border, gap: 6 },
+    logo: { fontSize: 22, fontWeight: 800, margin: 0, letterSpacing: "-0.5px", background: "linear-gradient(135deg,#d96b4e,#c1666b)", WebkitBackgroundClip: "text", WebkitTextFillColor: "transparent", flex: 1 },
+    iconBtn: { background: "none", border: "none", cursor: "pointer", padding: 8, display: "flex", alignItems: "center", borderRadius: 8 },
+    label: { fontSize: 11, fontWeight: 700, textTransform: "uppercase", letterSpacing: 1.3, color: t.sub, margin: "0 0 10px" },
+    scrollBody: { flex: 1, overflowY: "auto", padding: "12px 16px 40px" },
+    homeScroll: { flex: 1, overflowY: "auto", padding: "0 16px" },
+    primaryBtn: { width: "100%", background: t.accent, color: "#fff", border: "none", borderRadius: 14, padding: "16px", fontSize: 17, fontWeight: 700, cursor: "pointer", fontFamily: "inherit", marginTop: 4, minHeight: 52 },
+    smallPrimary: { background: t.accent, color: "#fff", border: "none", borderRadius: 10, padding: "12px 18px", fontWeight: 700, fontSize: 14, cursor: "pointer", fontFamily: "inherit" },
+    inlineInput: { flex: 1, background: t.bg, border: "1.5px solid " + t.border, borderRadius: 10, padding: "12px 14px", fontSize: 15, fontFamily: "inherit", outline: "none", color: t.text },
+    bigInput: { width: "100%", boxSizing: "border-box", background: t.bg, border: "2px solid " + t.border, borderRadius: 12, padding: "16px", fontSize: 26, fontWeight: 700, fontFamily: "inherit", textAlign: "center", color: t.text, outline: "none" },
+    cancelX: { background: "none", border: "none", color: t.sub, fontSize: 20, cursor: "pointer", padding: "4px" },
+    dashedBtn: { background: "none", border: "2px dashed " + t.border, borderRadius: 12, padding: "16px", cursor: "pointer", fontFamily: "inherit", color: t.sub, fontSize: 14, fontWeight: 600, width: "100%", textAlign: "center", boxSizing: "border-box", marginTop: 4 },
+    tag: { background: t.greenLt, color: t.green, fontSize: 12, fontWeight: 600, padding: "4px 9px", borderRadius: 6 },
+    card: { background: t.card, border: "1.5px solid " + t.border, borderRadius: 14, padding: "16px 18px" },
+    select: { width: "100%", boxSizing: "border-box", padding: "14px 16px", fontSize: 16, fontFamily: "inherit", background: t.card, border: "2px solid " + t.border, borderRadius: 12, color: t.text, outline: "none", marginBottom: 20 },
+    chartCard: { background: t.card, border: "1px solid " + t.border, borderRadius: 14, padding: "16px 12px" },
+    toast: { position: "fixed", bottom: 40, left: "50%", transform: "translateX(-50%)", background: t.text, color: t.bg, padding: "12px 28px", borderRadius: 24, fontSize: 14, fontWeight: 600, fontFamily: "inherit", zIndex: 30 },
+  };
+
+  const ToastEl = toast ? <div style={S.toast}>{toast}</div> : null;
+  const PROverlay = prBanner ? (
+    <div style={{ position: "fixed", top: 0, left: 0, right: 0, bottom: 0, background: "rgba(0,0,0,0.6)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 50 }}>
+      <div style={{ background: t.card, borderRadius: 20, padding: "32px 40px", textAlign: "center" }}>
+        <span style={{ fontSize: 48 }}>🎉</span>
+        <p style={{ fontSize: 20, fontWeight: 800, margin: "8px 0 4px", color: t.accent }}>NEW PR!</p>
+        <p style={{ fontSize: 15, color: t.text, margin: 0 }}>{prBanner}</p>
+      </div>
+    </div>
+  ) : null;
+
+  // ━━━ SETS EDITOR ━━━
+  if (screen === "sets" && editCtx) {
+    const ex = getFreshEx();
+    if (!ex) { setScreen("dayDetail"); return null; }
+    const pts = getProgress(ex.name);
+    const isC = ex.isCardio;
+    const vals = isC ? pts.map(p => p.value) : pts.map(p => p.bestWeight);
+    const hasChart = pts.length >= 2;
+    const maxV = hasChart ? Math.max(...vals, 1) : 0;
+    const minV = hasChart ? Math.min(...vals, 0) : 0;
+    const rng = maxV - minV || 1;
+    const CW = 320, CH = 140, CP = 34;
+    const chartPts = hasChart ? vals.map((v, i) => ({
+      x: CP + (i / Math.max(vals.length - 1, 1)) * (CW - CP * 2),
+      y: CP + (1 - (v - minV) / rng) * (CH - CP * 2),
+    })) : [];
+    const pathD = chartPts.map((p, i) => (i === 0 ? "M" : "L") + p.x + "," + p.y).join(" ");
+    const isEditableDay = dayKey(data.workouts.find(w => w.id === editCtx.workoutId)?.date || "") === todayK;
+
+    return (
+      <div style={S.app}>{PROverlay}
+        <div style={S.topBar}>
+          <button style={S.iconBtn} onClick={() => { setScreen("dayDetail"); setEditCtx(null); setEditingSet(null); }}><BackArrow color={t.text} /></button>
+          <div style={{ textAlign: "center", flex: 1 }}>
+            <h2 style={{ fontSize: 18, fontWeight: 700, margin: 0, color: t.text }}>{ex.name}</h2>
+            <span style={{ fontSize: 12, color: t.sub }}>{ex.group}</span>
+          </div>
+          <button style={S.iconBtn} onClick={() => removeExercise(editCtx.workoutId, ex.id)}>
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke={t.danger} strokeWidth="2" strokeLinecap="round"><path d="M3 6h18M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6M8 6V4a2 2 0 012-2h4a2 2 0 012 2v2" /></svg>
+          </button>
+        </div>
+        <div style={S.scrollBody}>
+          {ex.sets.length > 0 && (
+            <div style={{ marginBottom: 20 }}>
+              <p style={S.label}>Logged Sets</p>
+              {ex.sets.map((s, i) => {
+                const isEd = editingSet?.setId === s.id;
+                return (
+                  <div key={s.id} style={{ display: "flex", alignItems: "center", gap: 10, background: isEd ? t.accentLt : t.card, border: "1.5px solid " + (isEd ? t.accent : t.border), borderRadius: 12, padding: "14px 16px", marginBottom: 8 }}>
+                    <span style={{ width: 30, height: 30, borderRadius: "50%", background: t.accentLt, color: t.accent, fontSize: 13, fontWeight: 700, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>{i + 1}</span>
+                    {isEd ? (
+                      <>
+                        {ex.isCardio ? (
+                          <input style={{ width: 54, background: t.bg, border: "2px solid " + t.accent, borderRadius: 8, padding: 8, fontSize: 16, fontWeight: 600, fontFamily: "inherit", textAlign: "center", color: t.text, outline: "none" }} type="number" inputMode="numeric" value={editingSet.duration} onChange={e => setEditingSet(p => ({ ...p, duration: e.target.value }))} autoFocus />
+                        ) : (
+                          <div style={{ flex: 1, display: "flex", gap: 6, alignItems: "center" }}>
+                            <input style={{ width: 54, background: t.bg, border: "2px solid " + t.accent, borderRadius: 8, padding: 8, fontSize: 16, fontWeight: 600, fontFamily: "inherit", textAlign: "center", color: t.text, outline: "none" }} type="number" inputMode="numeric" value={editingSet.reps} onChange={e => setEditingSet(p => ({ ...p, reps: e.target.value }))} autoFocus />
+                            <span style={{ color: t.sub }}>×</span>
+                            <input style={{ width: 54, background: t.bg, border: "2px solid " + t.accent, borderRadius: 8, padding: 8, fontSize: 16, fontWeight: 600, fontFamily: "inherit", textAlign: "center", color: t.text, outline: "none" }} type="number" inputMode="decimal" value={editingSet.weight} onChange={e => setEditingSet(p => ({ ...p, weight: e.target.value }))} />
+                            <span style={{ color: t.sub, fontSize: 11 }}>kg</span>
+                          </div>
+                        )}
+                        <button style={{ background: t.accent, color: "#fff", border: "none", borderRadius: 8, padding: "8px 12px", fontWeight: 700, fontSize: 15, cursor: "pointer" }} onClick={() => {
+                          if (ex.isCardio) updateSet(s.id, { duration: parseInt(editingSet.duration) || 0 });
+                          else updateSet(s.id, { reps: parseInt(editingSet.reps) || 0, weight: parseFloat(editingSet.weight) || 0 });
+                        }}>✓</button>
+                        <button style={{ background: "none", border: "none", color: t.sub, fontSize: 20, cursor: "pointer" }} onClick={() => setEditingSet(null)}>✕</button>
+                      </>
+                    ) : (
+                      <>
+                        <button style={{ flex: 1, display: "flex", alignItems: "center", gap: 4, background: "none", border: "none", padding: 0, cursor: "pointer", fontFamily: "inherit" }} onClick={() => setEditingSet(ex.isCardio ? { setId: s.id, duration: String(s.duration || 0) } : { setId: s.id, reps: String(s.reps), weight: String(s.weight || 0) })}>
+                          <span style={{ fontSize: 15, fontWeight: 600, color: t.text }}>{ex.isCardio ? (s.duration + " min") : (s.reps + "×" + (s.weight > 0 ? s.weight + "kg" : "BW"))}</span>
+                          {s.note ? <span style={{ fontSize: 11, color: t.sub, marginLeft: 6, fontStyle: "italic" }}>"{s.note}"</span> : null}
+                          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke={t.sub} strokeWidth="2" strokeLinecap="round" style={{ marginLeft: "auto", flexShrink: 0 }}><path d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7" /><path d="M18.5 2.5a2.1 2.1 0 013 3L12 15l-4 1 1-4 9.5-9.5z" /></svg>
+                        </button>
+                        <button style={{ background: "none", border: "none", color: t.sub, fontSize: 20, cursor: "pointer", padding: "4px 6px" }} onClick={() => removeSet(s.id)}>×</button>
+                      </>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {isEditableDay && (
+            <div style={{ ...S.card, marginTop: 4 }}>
+              <p style={S.label}>Add Set {ex.sets.length + 1}</p>
+              {ex.isCardio ? (
+                <div style={{ marginBottom: 14 }}>
+                  <label style={{ display: "block", fontSize: 11, fontWeight: 700, color: t.sub, marginBottom: 6, textTransform: "uppercase", letterSpacing: 1 }}>Duration (min)</label>
+                  <input style={S.bigInput} type="number" inputMode="numeric" value={setDraft.duration} onChange={e => setSetDraft(p => ({ ...p, duration: e.target.value }))} placeholder="30" />
+                </div>
+              ) : (
+                <div style={{ display: "flex", gap: 12, marginBottom: 14 }}>
+                  <div style={{ flex: 1 }}>
+                    <label style={{ display: "block", fontSize: 11, fontWeight: 700, color: t.sub, marginBottom: 6, textTransform: "uppercase" }}>Reps</label>
+                    <input style={S.bigInput} type="number" inputMode="numeric" value={setDraft.reps} onChange={e => setSetDraft(p => ({ ...p, reps: e.target.value }))} placeholder="10" />
+                  </div>
+                  <div style={{ flex: 1 }}>
+                    <label style={{ display: "block", fontSize: 11, fontWeight: 700, color: t.sub, marginBottom: 6, textTransform: "uppercase" }}>Weight (kg)</label>
+                    <input style={S.bigInput} type="number" inputMode="decimal" value={setDraft.weight} onChange={e => setSetDraft(p => ({ ...p, weight: e.target.value }))} placeholder="0 = BW" />
+                  </div>
+                </div>
+              )}
+              <div style={{ marginBottom: 14 }}>
+                <label style={{ display: "block", fontSize: 11, fontWeight: 700, color: t.sub, marginBottom: 6, textTransform: "uppercase" }}>Note (optional)</label>
+                <input style={{ ...S.inlineInput, width: "100%", boxSizing: "border-box" }} placeholder="felt easy, slow negative..." value={setDraft.note} onChange={e => setSetDraft(p => ({ ...p, note: e.target.value }))} />
+              </div>
+              <button style={S.primaryBtn} onClick={addSet}>Log Set</button>
+            </div>
+          )}
+
+          {pts.length >= 1 && (
+            <div style={{ marginTop: 24 }}>
+              <p style={S.label}>Progress</p>
+              {hasChart ? (
+                <div style={S.chartCard}>
+                  <p style={{ fontSize: 10, fontWeight: 700, textTransform: "uppercase", letterSpacing: 1.3, color: t.sub, margin: "0 0 10px 2px" }}>{isC ? "Duration (min)" : "Best Weight (kg)"}</p>
+                  <svg viewBox={"0 0 " + CW + " " + CH} style={{ width: "100%", height: "auto" }}>
+                    {[0, .25, .5, .75, 1].map(f => {
+                      const y = CP + f * (CH - CP * 2);
+                      return (
+                        <g key={f}>
+                          <line x1={CP} y1={y} x2={CW - CP} y2={y} stroke={t.border} strokeWidth="1" />
+                          <text x={CP - 6} y={y + 4} fill={t.sub} fontSize="9" textAnchor="end" fontFamily="inherit">{Math.round(maxV - f * rng)}</text>
+                        </g>
+                      );
+                    })}
+                    <defs>
+                      <linearGradient id="gF" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0%" stopColor={t.accent} stopOpacity="0.3" />
+                        <stop offset="100%" stopColor={t.accent} stopOpacity="0" />
+                      </linearGradient>
+                    </defs>
+                    <path d={pathD + " L" + chartPts[chartPts.length - 1].x + "," + (CH - CP) + " L" + chartPts[0].x + "," + (CH - CP) + " Z"} fill="url(#gF)" />
+                    <path d={pathD} fill="none" stroke={t.accent} strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
+                    {chartPts.map((p, i) => (
+                      <g key={i}>
+                        <circle cx={p.x} cy={p.y} r="4.5" fill={t.accent} />
+                        <circle cx={p.x} cy={p.y} r="2" fill={t.card} />
+                        <text x={p.x} y={CH - CP + 14} fill={t.sub} fontSize="7.5" textAnchor="middle" fontFamily="inherit">{fmtShort(pts[i].date)}</text>
+                      </g>
+                    ))}
+                  </svg>
+                  <div style={{ marginTop: 12, borderTop: "1px solid " + t.border, paddingTop: 8 }}>
+                    {[...pts].reverse().map((p, i) => (
+                      <div key={i} style={{ display: "flex", justifyContent: "space-between", padding: "5px 2px", borderBottom: "1px solid " + t.border }}>
+                        <span style={{ fontSize: 12, fontWeight: 600, color: t.text }}>{fmtShort(p.date)}</span>
+                        <span style={{ fontSize: 11, color: t.sub }}>{isC ? p.value + " min" : p.sets + "s · " + p.totalReps + "r · " + p.bestWeight + "kg"}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ) : (
+                <div style={{ ...S.chartCard, textAlign: "center", padding: "20px" }}>
+                  <p style={{ fontSize: 13, color: t.sub, margin: 0 }}>Graph after 2+ sessions</p>
+                </div>
+              )}
+            </div>
+          )}
+          <div style={{ height: 40 }} />
+        </div>
+        {ToastEl}
+      </div>
+    );
+  }
+
+  // ━━━ DAY DETAIL ━━━
+  if (screen === "dayDetail" && viewDay !== null) {
+    const w = data.workouts.find(wk => wk.id === viewDay);
+    if (!w) { setScreen("home"); return null; }
+    const isToday = dayKey(w.date) === todayK;
+    return (
+      <div style={S.app}>
+        <div style={S.topBar}>
+          <button style={S.iconBtn} onClick={() => { setScreen("home"); setViewDay(null); }}><BackArrow color={t.text} /></button>
+          <h2 style={{ fontSize: 18, fontWeight: 700, margin: 0, flex: 1, textAlign: "center", color: t.text }}>{fmtDate(w.date)}</h2>
+          {isToday ? <button style={{ background: t.accentLt, color: t.accent, border: "1px solid " + t.accentMd, borderRadius: 8, padding: "6px 14px", fontSize: 14, fontWeight: 700, cursor: "pointer", fontFamily: "inherit" }} onClick={() => setScreen("pick")}>+ Add</button> : <div style={{ width: 50 }} />}
+        </div>
+        <div style={S.scrollBody}>
+          <div style={{ display: "flex", gap: 8, marginBottom: 16 }}>
+            {[["Exercises", w.exercises.length], ["Sets", w.exercises.reduce((a, e) => a + e.sets.length, 0)], ["Reps", w.exercises.reduce((a, e) => a + e.sets.reduce((b, s) => b + (s.reps || 0), 0), 0)]].map(([label, num]) => (
+              <div key={label} style={{ flex: 1, background: t.card, border: "1px solid " + t.border, borderRadius: 12, padding: "14px 8px", textAlign: "center" }}>
+                <span style={{ display: "block", fontSize: 22, fontWeight: 800, color: t.accent }}>{num}</span>
+                <span style={{ display: "block", fontSize: 10, color: t.sub, textTransform: "uppercase", letterSpacing: 1, marginTop: 2 }}>{label}</span>
+              </div>
+            ))}
+          </div>
+          {w.exercises.length === 0 ? (
+            <div style={{ textAlign: "center", padding: "40px 16px" }}>
+              <p style={{ fontSize: 14, color: t.sub }}>No exercises yet</p>
+              {isToday && <button style={S.primaryBtn} onClick={() => setScreen("pick")}>Add Exercise</button>}
+            </div>
+          ) : (
+            <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+              {w.exercises.map(ex => (
+                <button key={ex.id} style={{ display: "flex", alignItems: "center", gap: 12, background: t.card, border: "1.5px solid " + t.border, borderRadius: 14, padding: "16px 18px", cursor: "pointer", fontFamily: "inherit", textAlign: "left", width: "100%", boxSizing: "border-box", minHeight: 60 }} onClick={() => { setEditCtx({ workoutId: w.id, exerciseId: ex.id }); setSetDraft({ reps: "10", weight: "", duration: "30", note: "" }); setEditingSet(null); setScreen("sets"); }}>
+                  <div style={{ flex: 1 }}>
+                    <span style={{ display: "block", fontSize: 16, fontWeight: 600, color: t.text }}>{ex.name}</span>
+                    <span style={{ display: "block", fontSize: 12, color: t.sub, marginTop: 3 }}>{ex.group}</span>
+                    {ex.sets.length > 0 && (
+                      <div style={{ display: "flex", flexWrap: "wrap", gap: 5, marginTop: 8 }}>
+                        {ex.sets.map(s => <span key={s.id} style={S.tag}>{ex.isCardio ? s.duration + "m" : s.reps + "×" + (s.weight > 0 ? s.weight + "kg" : "BW")}</span>)}
+                      </div>
+                    )}
+                    {ex.sets.length === 0 && <span style={{ fontSize: 12, color: t.accent, marginTop: 4, display: "block" }}>Tap to add sets</span>}
+                  </div>
+                  <Chevron color={t.sub} />
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+        {ToastEl}
+      </div>
+    );
+  }
+
+  // ━━━ EXERCISE PICKER ━━━
+  if (screen === "pick") {
+    return (
+      <div style={S.app}>
+        <div style={S.topBar}>
+          <button style={S.iconBtn} onClick={() => { setScreen("dayDetail"); setSelectedGroup(null); setAddingCustomTo(null); setAddingGroup(false); }}><BackArrow color={t.text} /></button>
+          <h2 style={{ fontSize: 18, fontWeight: 700, margin: 0, flex: 1, textAlign: "center", color: t.text }}>{selectedGroup || "Muscle Group"}</h2>
+          <div style={{ width: 30 }} />
+        </div>
+        <div style={S.scrollBody}>
+          {!selectedGroup ? (
+            <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+              {Object.entries(allGroups).map(([g, { emoji, exercises }]) => (
+                <button key={g} style={{ display: "flex", alignItems: "center", gap: 14, background: t.card, border: "1.5px solid " + t.border, borderRadius: 14, padding: "18px 16px", cursor: "pointer", fontFamily: "inherit", textAlign: "left", width: "100%", boxSizing: "border-box", minHeight: 56 }} onClick={() => setSelectedGroup(g)}>
+                  <span style={{ fontSize: 24 }}>{emoji}</span>
+                  <span style={{ flex: 1, fontSize: 16, fontWeight: 600, color: t.text }}>{g}</span>
+                  <span style={{ fontSize: 12, color: t.sub, background: t.bg, padding: "3px 10px", borderRadius: 8, fontWeight: 600 }}>{exercises.length}</span>
+                  <Chevron color={t.sub} />
+                </button>
+              ))}
+              {addingGroup ? (
+                <div style={{ ...S.card }}>
+                  <input style={{ ...S.inlineInput, width: "100%", boxSizing: "border-box", marginBottom: 10 }} placeholder="Group name" value={newGroupName} onChange={e => setNewGroupName(e.target.value)} autoFocus onKeyDown={e => e.key === "Enter" && addNewGroup()} />
+                  <label style={{ fontSize: 13, color: t.sub, display: "flex", alignItems: "center", gap: 8, marginBottom: 10, cursor: "pointer" }}>
+                    <input type="checkbox" checked={newGroupIsCardio} onChange={e => setNewGroupIsCardio(e.target.checked)} /> Cardio (duration)
+                  </label>
+                  <div style={{ display: "flex", gap: 8 }}>
+                    <button style={S.smallPrimary} onClick={addNewGroup}>Create</button>
+                    <button style={S.cancelX} onClick={() => { setAddingGroup(false); setNewGroupName(""); }}>✕</button>
+                  </div>
+                </div>
+              ) : (
+                <button style={S.dashedBtn} onClick={() => setAddingGroup(true)}>+ New muscle group</button>
+              )}
+            </div>
+          ) : (
+            <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+              {(allGroups[selectedGroup]?.exercises || []).map(name => (
+                <button key={name} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", background: t.card, border: "1.5px solid " + t.border, borderRadius: 12, padding: "16px 18px", cursor: "pointer", fontFamily: "inherit", textAlign: "left", width: "100%", boxSizing: "border-box", minHeight: 52 }} onClick={() => addExercise(name, selectedGroup)}>
+                  <span style={{ fontSize: 16, fontWeight: 500, color: t.text }}>{name}</span>
+                  <span style={{ fontSize: 22, fontWeight: 700, color: t.accent }}>+</span>
+                </button>
+              ))}
+              {addingCustomTo === selectedGroup ? (
+                <div style={{ display: "flex", gap: 8, alignItems: "center", marginTop: 2 }}>
+                  <input style={S.inlineInput} placeholder="Custom exercise" value={customName} onChange={e => setCustomName(e.target.value)} autoFocus onKeyDown={e => e.key === "Enter" && addCustomToGroup(selectedGroup)} />
+                  <button style={S.smallPrimary} onClick={() => addCustomToGroup(selectedGroup)}>Add</button>
+                  <button style={S.cancelX} onClick={() => { setAddingCustomTo(null); setCustomName(""); }}>✕</button>
+                </div>
+              ) : (
+                <button style={S.dashedBtn} onClick={() => setAddingCustomTo(selectedGroup)}>+ Custom exercise</button>
+              )}
+            </div>
+          )}
+        </div>
+        {ToastEl}
+      </div>
+    );
+  }
+
+  // ━━━ LEADERBOARD ━━━
+  if (screen === "friends") {
+    const exerciseBoard = {};
+    friends.forEach(f => { Object.entries(f.bestLifts || {}).forEach(([n, w]) => { if (!exerciseBoard[n]) exerciseBoard[n] = []; exerciseBoard[n].push({ name: f.name, weight: w }); }); });
+    Object.values(exerciseBoard).forEach(a => a.sort((x, y) => y.weight - x.weight));
+    const pm = {};
+    Object.values(exerciseBoard).forEach(people => { people.forEach((x, i) => { const pts = i === 0 ? 3 : i === 1 ? 2 : i === 2 ? 1 : 0; if (pts > 0) pm[x.name] = (pm[x.name] || 0) + pts; }); });
+    const ob = Object.entries(pm).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([n, p]) => ({ name: n, pts: p }));
+    const aen = Object.keys(exerciseBoard).sort();
+    const pd = pickedEx ? (exerciseBoard[pickedEx] || []) : [];
+    const medals = ["🥇", "🥈", "🥉"];
+
+    return (
+      <div style={S.app}>
+        <div style={S.topBar}>
+          <button style={S.iconBtn} onClick={() => setScreen("home")}><BackArrow color={t.text} /></button>
+          <h2 style={{ fontSize: 18, fontWeight: 700, margin: 0, flex: 1, textAlign: "center", color: t.text }}>Leaderboard</h2>
+          <button style={S.iconBtn} onClick={loadFriends}>
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke={t.sub} strokeWidth="2" strokeLinecap="round"><path d="M23 4v6h-6M1 20v-6h6" /><path d="M3.51 9a9 9 0 0114.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0020.49 15" /></svg>
+          </button>
+        </div>
+        <div style={S.scrollBody}>
+          {friends.length === 0 ? (
+            <div style={{ textAlign: "center", padding: "40px" }}>
+              <p style={{ fontSize: 36 }}>🏆</p>
+              <p style={{ fontSize: 14, color: t.sub, margin: "12px 0" }}>No one yet</p>
+              <button style={S.primaryBtn} onClick={loadFriends}>Refresh</button>
+            </div>
+          ) : (
+            <>
+              <p style={S.label}>Overall</p>
+              <p style={{ fontSize: 11, color: t.sub, margin: "-6px 0 12px" }}>🥇3 · 🥈2 · 🥉1 per exercise</p>
+              <div style={S.card}>
+                {ob.map((p, i) => (
+                  <div key={p.name} style={{ display: "flex", alignItems: "center", gap: 10, padding: "12px 0", borderBottom: i < ob.length - 1 ? "1px solid " + t.border : "none" }}>
+                    <span style={{ width: 32, height: 32, borderRadius: "50%", display: "flex", alignItems: "center", justifyContent: "center", fontSize: i < 3 ? 18 : 13, fontWeight: 700, background: i === 0 ? t.accent : i === 1 ? "#c0c0c0" : i === 2 ? "#cd7f32" : t.bg, color: i < 3 ? "#fff" : t.sub }}>{i < 3 ? medals[i] : i + 1}</span>
+                    <span style={{ flex: 1, fontSize: 15, fontWeight: p.name === userName ? 700 : 500, color: p.name === userName ? t.accent : t.text }}>{p.name}{p.name === userName ? " (you)" : ""}</span>
+                    <span style={{ fontSize: 20, fontWeight: 800, color: i === 0 ? t.accent : t.text }}>{p.pts}</span>
+                    <span style={{ fontSize: 11, color: t.sub }}>pts</span>
+                  </div>
+                ))}
+              </div>
+              <div style={{ marginTop: 24 }}>
+                <p style={S.label}>By Exercise</p>
+                <select style={S.select} value={pickedEx || ""} onChange={e => setPickedEx(e.target.value || null)}>
+                  <option value="">Pick exercise...</option>
+                  {aen.map(n => <option key={n} value={n}>{n}</option>)}
+                </select>
+                {pickedEx && pd.length > 0 && (
+                  <div style={S.card}>
+                    <p style={{ fontSize: 15, fontWeight: 700, margin: "0 0 10px", color: t.text }}>{pickedEx}</p>
+                    {pd.map((p, i) => (
+                      <div key={p.name} style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 0", borderBottom: i < pd.length - 1 ? "1px solid " + t.border : "none" }}>
+                        <span style={{ width: 28, height: 28, borderRadius: "50%", display: "flex", alignItems: "center", justifyContent: "center", fontSize: i < 3 ? 14 : 11, fontWeight: 700, background: i === 0 ? t.accent : i === 1 ? "#c0c0c0" : i === 2 ? "#cd7f32" : t.bg, color: i < 3 ? "#fff" : t.sub }}>{i < 3 ? medals[i] : i + 1}</span>
+                        <span style={{ flex: 1, fontSize: 14, fontWeight: p.name === userName ? 700 : 500, color: p.name === userName ? t.accent : t.text }}>{p.name}{p.name === userName ? " (you)" : ""}</span>
+                        <span style={{ fontSize: 14, fontWeight: 700, color: t.text }}>{p.weight}kg</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </>
+          )}
+        </div>
+        {ToastEl}
+      </div>
+    );
+  }
+
+  // ━━━ HOME ━━━
+  const todayW = data.workouts.find(w => dayKey(w.date) === todayK);
+  const weeklySummary = getWeeklySummary();
+
+  return (
+    <div style={S.app}>
+      <div style={S.topBar}>
+        <h1 style={S.logo}>Iron Log</h1>
+        <div style={{ display: "flex", alignItems: "center", gap: 2 }}>
+          {streak > 0 && <span style={{ background: dark ? "#3a2a10" : "#fff3e0", color: dark ? "#ffb74d" : "#e65100", fontSize: 13, fontWeight: 700, padding: "4px 10px", borderRadius: 20 }}>🔥{streak}</span>}
+          <button style={S.iconBtn} onClick={toggleDark}>
+            {dark
+              ? <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={t.sub} strokeWidth="2" strokeLinecap="round"><circle cx="12" cy="12" r="5" /><line x1="12" y1="1" x2="12" y2="3" /><line x1="12" y1="21" x2="12" y2="23" /><line x1="4.22" y1="4.22" x2="5.64" y2="5.64" /><line x1="18.36" y1="18.36" x2="19.78" y2="19.78" /><line x1="1" y1="12" x2="3" y2="12" /><line x1="21" y1="12" x2="23" y2="12" /></svg>
+              : <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={t.sub} strokeWidth="2" strokeLinecap="round"><path d="M21 12.79A9 9 0 1111.21 3 7 7 0 0021 12.79z" /></svg>
+            }
+          </button>
+          <button style={S.iconBtn} onClick={() => { setScreen("friends"); loadFriends(); }}>
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={t.sub} strokeWidth="2" strokeLinecap="round"><path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2" /><circle cx="9" cy="7" r="4" /><path d="M23 21v-2a4 4 0 00-3-3.87M16 3.13a4 4 0 010 7.75" /></svg>
+          </button>
+        </div>
+      </div>
+
+      {!userName && (
+        <div style={{ padding: "12px 16px 0" }}>
+          <div style={{ ...S.card }}>
+            <p style={{ fontSize: 14, fontWeight: 600, margin: "0 0 4px", color: t.text }}>Set your name</p>
+            <p style={{ fontSize: 12, color: t.sub, margin: "0 0 10px" }}>For the leaderboard</p>
+            <div style={{ display: "flex", gap: 8 }}>
+              <input style={S.inlineInput} placeholder="Name" value={nameInput} onChange={e => setNameInput(e.target.value)} onKeyDown={e => e.key === "Enter" && saveName()} />
+              <button style={S.smallPrimary} onClick={saveName}>Save</button>
+            </div>
+          </div>
+        </div>
+      )}
+      {userName && <div style={{ padding: "10px 16px 0", fontSize: 13, color: t.sub }}>Hey <span style={{ fontWeight: 600, color: t.text }}>{userName}</span> 👋</div>}
+
+      <div style={{ display: "flex", gap: 0, padding: "6px 16px 0", position: "sticky", top: 49, background: t.bg, zIndex: 9 }}>
+        {["train", "history", "body", "weekly"].map(tab => (
+          <button key={tab} style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", padding: "12px 0", background: "none", border: "none", borderBottom: homeTab === tab ? "3px solid " + t.accent : "3px solid transparent", fontSize: 18, cursor: "pointer", fontFamily: "inherit" }} onClick={() => setHomeTab(tab)}>
+            {tab === "train" ? "🏋️" : tab === "history" ? "📋" : tab === "body" ? "⚖️" : "📊"}
+          </button>
+        ))}
+      </div>
+
+      <div style={S.homeScroll}>
+        {homeTab === "train" && (
+          <div style={{ marginTop: 16 }}>
+            <button style={{ display: "block", width: "100%", background: t.card, border: "2px solid " + t.accentMd, borderRadius: 16, padding: "24px 18px", cursor: "pointer", fontFamily: "inherit", textAlign: "left", boxSizing: "border-box", position: "relative", minHeight: 80 }} onClick={() => { const { id, workouts } = ensureToday(); if (workouts !== data.workouts) save({ workouts }); setViewDay(id); setScreen("dayDetail"); }}>
+              {todayW && todayW.exercises.length > 0 ? (
+                <>
+                  <span style={{ fontSize: 12, color: t.accent, fontWeight: 700, textTransform: "uppercase", letterSpacing: 1, display: "block", marginBottom: 6 }}>Today's Workout</span>
+                  <span style={{ fontSize: 17, fontWeight: 700, display: "block", color: t.text }}>{todayW.exercises.length} exercise{todayW.exercises.length > 1 ? "s" : ""}</span>
+                  <span style={{ fontSize: 13, color: t.sub, display: "block", marginTop: 4 }}>{todayW.exercises.map(e => e.name).join(" · ")}</span>
+                  <span style={{ fontSize: 12, color: t.sub, display: "block", marginTop: 2 }}>{todayW.exercises.reduce((a, e) => a + e.sets.length, 0)} sets</span>
+                </>
+              ) : (
+                <>
+                  <span style={{ fontSize: 42, display: "block", marginBottom: 8 }}>🏋️</span>
+                  <span style={{ fontSize: 18, fontWeight: 700, display: "block", color: t.text }}>Start Training</span>
+                  <span style={{ fontSize: 13, color: t.sub, display: "block", marginTop: 4 }}>Tap to begin</span>
+                </>
+              )}
+              <Chevron color={t.sub} />
+            </button>
+          </div>
+        )}
+
+        {homeTab === "history" && (
+          <>
+            {sortedWorkouts.length === 0 ? (
+              <div style={{ textAlign: "center", padding: "48px" }}><p style={{ fontSize: 14, color: t.sub }}>No workouts yet</p></div>
+            ) : (
+              <div style={{ marginTop: 12, display: "flex", flexDirection: "column", gap: 8 }}>
+                {sortedWorkouts.map(w => {
+                  const isT = dayKey(w.date) === todayK;
+                  return (
+                    <button key={w.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", background: t.card, border: "1.5px solid " + (isT ? t.accentMd : t.border), borderRadius: 14, padding: "16px 18px", cursor: "pointer", fontFamily: "inherit", textAlign: "left", width: "100%", boxSizing: "border-box", minHeight: 56 }} onClick={() => { setViewDay(w.id); setScreen("dayDetail"); }}>
+                      <div>
+                        <span style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                          <span style={{ fontSize: 15, fontWeight: 600, color: t.text }}>{fmtDate(w.date)}</span>
+                          {isT && <span style={{ fontSize: 10, color: t.accent, fontWeight: 700, background: t.accentLt, padding: "2px 8px", borderRadius: 4 }}>NOW</span>}
+                        </span>
+                        <span style={{ display: "block", fontSize: 12, color: t.sub, marginTop: 3 }}>{w.exercises.map(e => e.name).join(" · ")}</span>
+                        <span style={{ display: "block", fontSize: 12, color: t.sub, marginTop: 1 }}>{w.exercises.length} ex · {w.exercises.reduce((a, e) => a + e.sets.length, 0)} sets</span>
+                      </div>
+                      <Chevron color={t.sub} />
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </>
+        )}
+
+        {homeTab === "body" && (
+          <div style={{ marginTop: 16 }}>
+            <p style={S.label}>Log Today's Weight</p>
+            <div style={{ display: "flex", gap: 8, marginBottom: 20 }}>
+              <input style={{ ...S.bigInput, flex: 1 }} type="number" inputMode="decimal" placeholder="kg" value={bwInput} onChange={e => setBwInput(e.target.value)} onKeyDown={e => e.key === "Enter" && logBodyWeight()} />
+              <button style={{ ...S.smallPrimary, padding: "14px 20px", fontSize: 16 }} onClick={logBodyWeight}>Log</button>
+            </div>
+            {bodyWeights.length >= 2 && (
+              <>
+                <p style={S.label}>Trend</p>
+                <div style={S.chartCard}>
+                  {(() => {
+                    const vals = bodyWeights.map(b => b.weight);
+                    const mx = Math.max(...vals), mn = Math.min(...vals), r = mx - mn || 1;
+                    const W = 320, H = 120, P = 34;
+                    const pts = vals.map((v, i) => ({ x: P + (i / Math.max(vals.length - 1, 1)) * (W - P * 2), y: P + (1 - (v - mn) / r) * (H - P * 2) }));
+                    const pd = pts.map((p, i) => (i === 0 ? "M" : "L") + p.x + "," + p.y).join(" ");
+                    return (
+                      <svg viewBox={"0 0 " + W + " " + H} style={{ width: "100%", height: "auto" }}>
+                        {[0, .5, 1].map(f => { const y = P + f * (H - P * 2); return <g key={f}><line x1={P} y1={y} x2={W - P} y2={y} stroke={t.border} strokeWidth="1" /><text x={P - 6} y={y + 4} fill={t.sub} fontSize="9" textAnchor="end">{Math.round(mx - f * r)}</text></g>; })}
+                        <path d={pd} fill="none" stroke="#5b9bd5" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
+                        {pts.map((p, i) => <g key={i}><circle cx={p.x} cy={p.y} r="4" fill="#5b9bd5" /><circle cx={p.x} cy={p.y} r="1.5" fill={t.card} /><text x={p.x} y={H - P + 14} fill={t.sub} fontSize="7" textAnchor="middle">{fmtShort(bodyWeights[i].date)}</text></g>)}
+                      </svg>
+                    );
+                  })()}
+                </div>
+              </>
+            )}
+            {bodyWeights.length > 0 && (
+              <div style={{ marginTop: 16 }}>
+                <p style={S.label}>Log</p>
+                {[...bodyWeights].reverse().map((b, i) => (
+                  <div key={i} style={{ display: "flex", justifyContent: "space-between", padding: "8px 4px", borderBottom: "1px solid " + t.border }}>
+                    <span style={{ fontSize: 13, fontWeight: 600, color: t.text }}>{fmtShort(b.date)}</span>
+                    <span style={{ fontSize: 13, fontWeight: 700, color: t.text }}>{b.weight} kg</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {homeTab === "weekly" && (
+          <div style={{ marginTop: 16 }}>
+            <p style={S.label}>Last 4 Weeks</p>
+            <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+              {weeklySummary.map((w, i) => (
+                <div key={i} style={{ background: t.card, border: "1px solid " + t.border, borderRadius: 12, padding: "14px 16px" }}>
+                  <span style={{ fontSize: 13, fontWeight: 700, color: t.text, display: "block", marginBottom: 8 }}>{w.label}</span>
+                  <div style={{ display: "flex", gap: 12 }}>
+                    <div style={{ flex: 1, textAlign: "center" }}><span style={{ fontSize: 20, fontWeight: 800, color: t.accent, display: "block" }}>{w.sessions}</span><span style={{ fontSize: 10, color: t.sub, textTransform: "uppercase" }}>Sessions</span></div>
+                    <div style={{ flex: 1, textAlign: "center" }}><span style={{ fontSize: 20, fontWeight: 800, color: t.text, display: "block" }}>{w.totalSets}</span><span style={{ fontSize: 10, color: t.sub, textTransform: "uppercase" }}>Sets</span></div>
+                    <div style={{ flex: 1, textAlign: "center" }}><span style={{ fontSize: 20, fontWeight: 800, color: t.text, display: "block" }}>{w.totalVol > 999 ? (w.totalVol / 1000).toFixed(1) + "k" : w.totalVol}</span><span style={{ fontSize: 10, color: t.sub, textTransform: "uppercase" }}>Volume</span></div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        <div style={{ height: 30 }} />
+      </div>
+      {ToastEl}
+    </div>
+  );
+}
+
+const root = ReactDOM.createRoot(document.getElementById('root'));
+root.render(React.createElement(App));
+</script>
+<script>
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('sw.js').catch(e => console.log('SW:', e));
+}
+</script>
+</body>
+</html>
