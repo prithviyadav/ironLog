@@ -425,7 +425,7 @@ function App() {
   const S = {
     app: { fontFamily: '-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif', background: t.bg, color: t.text, height: "100dvh", paddingTop:"env(safe-area-inset-top)", paddingBottom:"env(safe-area-inset-bottom)", maxWidth: 480, margin: "0 auto", display: "flex", flexDirection: "column", position: "relative", transition: "background 0.3s" },
     topBar: { display: "flex", alignItems: "center", padding: "14px 16px 10px", position: "sticky", top: 0, background: t.bg, zIndex: 10, borderBottom: "1px solid " + t.border, gap: 6 },
-    logo: { fontSize: 22, fontWeight: 800, margin: 0, letterSpacing: "-0.5px", background: "linear-gradient(135deg,#d96b4e,#c1666b)", WebkitBackgroundClip: "text", WebkitTextFillColor: "transparent", flex: 1 },
+    logo: { fontSize: 23, fontWeight: 700, margin: 0, letterSpacing: "-0.7px", color:t.text, flex: 1 },
     iconBtn: { background: "none", border: "none", cursor: "pointer", padding: 8, display: "flex", alignItems: "center", borderRadius: 8 },
     label: { fontSize: 11, fontWeight: 700, textTransform: "uppercase", letterSpacing: 1.3, color: t.sub, margin: "0 0 10px" },
     scrollBody: { flex: 1, overflowY: "auto", padding: "12px 16px 40px" },
@@ -437,7 +437,7 @@ function App() {
     cancelX: { background: "none", border: "none", color: t.sub, fontSize: 20, cursor: "pointer", padding: "4px" },
     dashedBtn: { background: "none", border: "2px dashed " + t.border, borderRadius: 12, padding: "16px", cursor: "pointer", fontFamily: "inherit", color: t.sub, fontSize: 14, fontWeight: 600, width: "100%", textAlign: "center", boxSizing: "border-box", marginTop: 4 },
     tag: { background: t.greenLt, color: t.green, fontSize: 12, fontWeight: 600, padding: "4px 9px", borderRadius: 6 },
-    card: { background: t.card, border: "1.5px solid " + t.border, borderRadius: 14, padding: "16px 18px" },
+    card: { background: t.card, border: "1px solid " + t.border, borderRadius: 14, padding: "14px 16px" },
     select: { width: "100%", boxSizing: "border-box", padding: "14px 16px", fontSize: 16, fontFamily: "inherit", background: t.card, border: "2px solid " + t.border, borderRadius: 12, color: t.text, outline: "none", marginBottom: 20 },
     chartCard: { background: t.card, border: "1px solid " + t.border, borderRadius: 14, padding: "16px 12px" },
     toast: { position: "fixed", bottom: 40, left: "50%", transform: "translateX(-50%)", background: t.text, color: t.bg, padding: "12px 28px", borderRadius: 24, fontSize: 14, fontWeight: 600, fontFamily: "inherit", zIndex: 30 },
@@ -483,7 +483,7 @@ function App() {
             <h2 style={{ fontSize: 18, fontWeight: 700, margin: 0, color: t.text }}>{ex.name}</h2>
             <span style={{ fontSize: 12, color: t.sub }}>{ex.group}</span>
           </div>
-          <button style={S.iconBtn} onClick={() => removeExercise(editCtx.workoutId, ex.id)}>
+          <button style={S.iconBtn} aria-label="Delete exercise" onClick={() => {if(confirm("Delete exercise?"))removeExercise(editCtx.workoutId, ex.id)}}>
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke={t.danger} strokeWidth="2" strokeLinecap="round"><path d="M3 6h18M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6M8 6V4a2 2 0 012-2h4a2 2 0 012 2v2" /></svg>
           </button>
         </div>
@@ -609,7 +609,7 @@ function App() {
           )}
           <div style={{ height: 40 }} />
         </div>
-        {restUntil>clock&&<div style={{position:"absolute",bottom:12,left:"50%",transform:"translateX(-50%)",background:t.text,color:t.bg,borderRadius:24,padding:"4px 14px",display:"flex",alignItems:"center",gap:12,zIndex:20}}>{Math.floor((restUntil-clock)/60000)}:{String(Math.ceil((restUntil-clock)/1000)%60).padStart(2,"0")}<button style={{...S.iconBtn,color:t.bg}} onClick={()=>setRestUntil(0)}>Skip</button></div>}
+        {restUntil>clock&&<div style={{position:"absolute",bottom:12,left:"50%",transform:"translateX(-50%)",background:t.text,color:t.bg,borderRadius:24,padding:"4px 14px",display:"flex",alignItems:"center",gap:12,zIndex:20}}>{Math.floor(Math.ceil((restUntil-clock)/1000)/60)}:{String(Math.ceil((restUntil-clock)/1000)%60).padStart(2,"0")}<button style={{...S.iconBtn,color:t.bg}} onClick={()=>setRestUntil(0)}>Skip</button></div>}
         {ToastEl}
       </div>
     );
