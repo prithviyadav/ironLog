@@ -1,6 +1,6 @@
-const CACHE = 'ironlog-v3';
+const CACHE = 'ironlog-v4';
 const BASE = self.registration.scope;
-const ASSETS = ['./','index.html','manifest.json','icon-192.png','icon-512.png'].map(p=>new URL(p,BASE).href);
+const ASSETS = ['./','index.html','manifest.json','icon-192.png','icon-512.png','logo.svg'].map(p=>new URL(p,BASE).href);
 const DEPS = ['https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js','https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js','https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.9/babel.min.js'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c=>c.addAll([...ASSETS,...DEPS])).then(()=>self.skipWaiting()));
