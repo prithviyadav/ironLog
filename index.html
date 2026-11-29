@@ -9,7 +9,6 @@
 <link rel="manifest" href="./manifest.json">
 <link rel="apple-touch-icon" href="./icon-192.png">
 <title>Iron Log</title>
-<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <style>
 *{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 button{touch-action:manipulation;min-height:44px} input,textarea{min-width:0;font-size:16px!important} body{font-family:'DM Sans',sans-serif;overflow:hidden;height:100dvh}
@@ -189,15 +188,15 @@ function App() {
 
   const save = useCallback(async (next) => {
     setData(next);
-    try { await window.storage.set(STORAGE_KEY, JSON.stringify(next)); } catch (e) {}
+    try { await window.storage.set(STORAGE_KEY, JSON.stringify(next)); } catch (e) { alert("Workout could not be saved on this device. Export a backup before closing."); }
   }, []);
   const saveCustom = useCallback(async (next) => {
     setCustomData(next);
-    try { await window.storage.set(CUSTOM_KEY, JSON.stringify(next)); } catch (e) {}
+    try { await window.storage.set(CUSTOM_KEY, JSON.stringify(next)); } catch (e) { alert("Custom exercises could not be saved. Export a backup."); }
   }, []);
   const saveBW = useCallback(async (next) => {
     setBodyWeights(next);
-    try { await window.storage.set(WEIGHT_KEY, JSON.stringify(next)); } catch (e) {}
+    try { await window.storage.set(WEIGHT_KEY, JSON.stringify(next)); } catch (e) { alert("Bodyweight could not be saved. Export a backup."); }
   }, []);
   const savePrefs = useCallback(async (d) => {
     try { await window.storage.set(PREFS_KEY, JSON.stringify({ dark: d })); } catch (e) {}
