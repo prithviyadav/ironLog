@@ -1,4 +1,4 @@
-const CACHE = 'ironlog-v4';
+const CACHE = 'ironlog-refined-v1';
 const BASE = self.registration.scope;
 const ASSETS = ['./','index.html','manifest.json','icon-192.png','icon-512.png','logo.svg'].map(p=>new URL(p,BASE).href);
 const DEPS = ['https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js','https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js','https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.9/babel.min.js'];
