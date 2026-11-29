@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="theme-color" content="#d96b4e">
@@ -12,7 +12,7 @@
 <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <style>
 *{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-body{font-family:'DM Sans',sans-serif;overflow:hidden;height:100dvh}
+button{touch-action:manipulation;min-height:44px} input,textarea{min-width:0;font-size:16px!important} body{font-family:'DM Sans',sans-serif;overflow:hidden;height:100dvh}
 input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}
 input[type=number]{-moz-appearance:textfield}
 ::-webkit-scrollbar{display:none}
@@ -48,8 +48,8 @@ window.storage = {
   }
 };
 </script>
-<script type="text/babel" data-type="module">
-import { useState, useEffect, useCallback } from "react";
+<script type="text/babel">
+const { useState, useEffect, useCallback } = React;
 
 const STORAGE_KEY = "gaz-ironlog-v5";
 const CUSTOM_KEY = "gaz-ironlog-custom";
@@ -76,33 +76,12 @@ const fmtDate = (d) => {
   return dt.toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short", year: "numeric" });
 };
 const fmtShort = (d) => new Date(d).toLocaleDateString("en-IN", { day: "numeric", month: "short" });
-const dayKey = (d) => new Date(d).toISOString().slice(0, 10);
+const dayKey = (d) => { if(typeof d==="string" && /^\d{4}-\d{2}-\d{2}$/.test(d)) return d; const x=new Date(d); return [x.getFullYear(),String(x.getMonth()+1).padStart(2,"0"),String(x.getDate()).padStart(2,"0")].join("-"); };
 
-const generateDemo = () => {
-  const w = [];
-  const configs = [
-    { ago: 14, sets: [{ r: 10, w: 40 }, { r: 10, w: 40 }, { r: 8, w: 45 }] },
-    { ago: 11, sets: [{ r: 10, w: 45 }, { r: 8, w: 50 }, { r: 6, w: 55 }] },
-    { ago: 7, sets: [{ r: 10, w: 50 }, { r: 8, w: 55 }, { r: 6, w: 60 }] },
-    { ago: 4, sets: [{ r: 10, w: 50 }, { r: 10, w: 55 }, { r: 8, w: 60 }, { r: 5, w: 65 }] },
-    { ago: 1, sets: [{ r: 10, w: 55 }, { r: 8, w: 60 }, { r: 6, w: 65 }, { r: 4, w: 70 }] },
-  ];
-  configs.forEach(({ ago, sets }) => {
-    const d = new Date(); d.setDate(d.getDate() - ago); d.setHours(10, 0, 0, 0);
-    w.push({
-      id: d.getTime(), date: d.toISOString(),
-      exercises: [{
-        id: d.getTime() + 1, name: "Bench Press", group: "Chest", isCardio: false,
-        sets: sets.map((s, i) => ({ id: d.getTime() + 10 + i, reps: s.r, weight: s.w, note: "" })),
-      }],
-    });
-  });
-  return w;
-};
 
 const calcStreak = (workouts) => {
   if (!workouts.length) return 0;
-  const ds = new Set(workouts.map(w => dayKey(w.date)));
+  const ds = new Set(workouts.filter(w=>w.exercises.some(e=>e.sets.length)).map(w => dayKey(w.date)));
   let s = 0;
   const d = new Date();
   if (!ds.has(dayKey(d))) {
@@ -147,7 +126,7 @@ const Chevron = ({ color }) => (
   </svg>
 );
 
-export default function App() {
+function App() {
   const [data, setData] = useState({ workouts: [] });
   const [customData, setCustomData] = useState({ groups: {}, cardioGroups: ["Cardio"] });
   const [bodyWeights, setBodyWeights] = useState([]);
@@ -198,10 +177,10 @@ export default function App() {
         const r = await window.storage.get(STORAGE_KEY);
         if (r?.value) {
           const p = JSON.parse(r.value);
-          if (p.workouts?.length > 0) { setData(p); setLoading(false); return; }
+          if (Array.isArray(p.workouts)) { setData(p); setLoading(false); return; }
         }
       } catch (e) {}
-      const d = { workouts: generateDemo() };
+      const d = { workouts: [] };
       setData(d);
       try { await window.storage.set(STORAGE_KEY, JSON.stringify(d)); } catch (e) {}
       setLoading(false);
@@ -236,7 +215,7 @@ export default function App() {
 
   const addExercise = (name, group) => {
     const isCardio = isCardioGroup(group);
-    const { id: todayId, workouts } = ensureToday();
+    const { id: todayId, workouts } = data.workouts.some(w=>w.id===viewDay) ? {id:viewDay,workouts:data.workouts} : ensureToday();
     const todayW = workouts.find(w => w.id === todayId);
     const existing = todayW.exercises.find(e => e.name === name);
     if (existing) {
@@ -300,6 +279,7 @@ export default function App() {
   };
 
   const removeSet = (setId) => {
+    if (!confirm("Delete this set?")) return;
     const ex = getFreshEx(); if (!ex) return;
     save({
       workouts: data.workouts.map(w => w.id === editCtx.workoutId
@@ -309,6 +289,7 @@ export default function App() {
   };
 
   const removeExercise = (wId, eId) => {
+    if (!confirm("Delete this exercise and all its sets?")) return;
     save({
       workouts: data.workouts.map(w => w.id === wId ? { ...w, exercises: w.exercises.filter(e => e.id !== eId) } : w)
         .filter(w => w.exercises.length > 0)
@@ -348,14 +329,49 @@ export default function App() {
   });
 
   const exportData = () => {
-    const b = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+    const b = new Blob([JSON.stringify({version:2, workouts:data.workouts, customData, bodyWeights, prefs:{dark}, userName}, null, 2)], { type: "application/json" });
     const a = document.createElement("a");
     a.href = URL.createObjectURL(b);
     a.download = "ironlog-" + todayK + ".json";
     a.click();
+    setTimeout(()=>URL.revokeObjectURL(a.href),1000);
     flash("Exported!");
   };
 
+  const importData = async (event) => {
+    const file=event.target.files[0]; event.target.value=""; if(!file) return;
+    try {
+      const b=JSON.parse(await file.text());
+      const obj=x=>x && typeof x==="object" && !Array.isArray(x);
+      const str=x=>typeof x==="string";
+      const id=x=>Number.isFinite(x)||str(x);
+      const date=x=>str(x)&&Number.isFinite(Date.parse(x));
+      const num=x=>typeof x==="number"&&Number.isFinite(x);
+      const validSet=(s,e)=>obj(s)&&id(s.id)&&(s.note===undefined||str(s.note))&&(e.isCardio?num(s.duration)&&s.duration>=0:num(s.reps)&&s.reps>=0&&num(s.weight)&&s.weight>=0);
+      const validEx=e=>obj(e)&&id(e.id)&&str(e.name)&&str(e.group)&&typeof e.isCardio==="boolean"&&Array.isArray(e.sets)&&e.sets.every(s=>validSet(s,e));
+      if(!obj(b)||!Array.isArray(b.workouts)||!b.workouts.every(w=>obj(w)&&id(w.id)&&date(w.date)&&Array.isArray(w.exercises)&&w.exercises.every(validEx))) throw Error("Invalid workouts");
+      if(b.customData!==undefined&&(!obj(b.customData)||!obj(b.customData.groups)||!Object.values(b.customData.groups).every(a=>Array.isArray(a)&&a.every(str))||!Array.isArray(b.customData.cardioGroups)||!b.customData.cardioGroups.every(str))) throw Error("Invalid exercises");
+      if(b.bodyWeights!==undefined&&(!Array.isArray(b.bodyWeights)||!b.bodyWeights.every(x=>obj(x)&&date(x.date)&&num(x.weight)&&x.weight>0))) throw Error("Invalid bodyweight");
+      if(b.prefs!==undefined&&(!obj(b.prefs)||typeof b.prefs.dark!=="boolean")) throw Error("Invalid preferences");
+      if(b.userName!==undefined&&!str(b.userName)) throw Error("Invalid name");
+      if(!confirm("Replace current workout data with this backup? Export your current data first if needed.")) return;
+      const entries=[[STORAGE_KEY,JSON.stringify({workouts:b.workouts})]];
+      if(b.customData) entries.push([CUSTOM_KEY,JSON.stringify(b.customData)]);
+      if(b.bodyWeights) entries.push([WEIGHT_KEY,JSON.stringify(b.bodyWeights)]);
+      if(b.prefs) entries.push([PREFS_KEY,JSON.stringify(b.prefs)]);
+      if(b.userName!==undefined) entries.push(["ironlog-username",b.userName]);
+      const old=entries.map(([k])=>[k,localStorage.getItem(k)]);
+      try { entries.forEach(([k,v])=>localStorage.setItem(k,v)); } catch(err) { old.forEach(([k,v])=>v===null?localStorage.removeItem(k):localStorage.setItem(k,v)); throw err; }
+      location.reload();
+    } catch(err) { alert("Backup could not be restored: "+err.message); }
+  };
+  const openPastDay = (date) => {
+    if(!date || date>todayK) return;
+    const old=data.workouts.find(w=>dayKey(w.date)===date);
+    const w=old||{id:Date.now(),date:new Date(date+"T12:00:00").toISOString(),exercises:[]};
+    if(!old) save({workouts:[w,...data.workouts]});
+    setViewDay(w.id);setScreen("dayDetail");
+  };
   const logBodyWeight = () => {
     const w = parseFloat(bwInput); if (!w) return;
     const updated = bodyWeights.filter(b => b.date !== todayK);
@@ -453,7 +469,7 @@ export default function App() {
 
   // ━━━ Common styles ━━━
   const S = {
-    app: { fontFamily: "'DM Sans','Nunito',sans-serif", background: t.bg, color: t.text, minHeight: "100vh", maxWidth: 480, margin: "0 auto", display: "flex", flexDirection: "column", position: "relative", transition: "background 0.3s" },
+    app: { fontFamily: "'DM Sans','Nunito',sans-serif", background: t.bg, color: t.text, height: "100dvh", paddingTop:"env(safe-area-inset-top)", paddingBottom:"env(safe-area-inset-bottom)", maxWidth: 480, margin: "0 auto", display: "flex", flexDirection: "column", position: "relative", transition: "background 0.3s" },
     topBar: { display: "flex", alignItems: "center", padding: "14px 16px 10px", position: "sticky", top: 0, background: t.bg, zIndex: 10, borderBottom: "1px solid " + t.border, gap: 6 },
     logo: { fontSize: 22, fontWeight: 800, margin: 0, letterSpacing: "-0.5px", background: "linear-gradient(135deg,#d96b4e,#c1666b)", WebkitBackgroundClip: "text", WebkitTextFillColor: "transparent", flex: 1 },
     iconBtn: { background: "none", border: "none", cursor: "pointer", padding: 8, display: "flex", alignItems: "center", borderRadius: 8 },
@@ -501,7 +517,9 @@ export default function App() {
       y: CP + (1 - (v - minV) / rng) * (CH - CP * 2),
     })) : [];
     const pathD = chartPts.map((p, i) => (i === 0 ? "M" : "L") + p.x + "," + p.y).join(" ");
-    const isEditableDay = dayKey(data.workouts.find(w => w.id === editCtx.workoutId)?.date || "") === todayK;
+    const isEditableDay = true;
+    const current=data.workouts.find(w=>w.id===editCtx.workoutId);
+    const previous=[...data.workouts].filter(w=>new Date(w.date)<new Date(current.date)).sort((a,b)=>new Date(b.date)-new Date(a.date)).map(w=>({date:w.date,exercise:w.exercises.find(e=>e.name===ex.name&&e.group===ex.group&&e.sets.length)})).find(w=>w.exercise);
 
     return (
       <div style={S.app}>{PROverlay}
@@ -516,13 +534,17 @@ export default function App() {
           </button>
         </div>
         <div style={S.scrollBody}>
+          <div style={{...S.card,marginBottom:16}}>
+            <p style={S.label}>Previous session {previous ? " · "+fmtDate(previous.date) : ""}</p>
+            {previous ? previous.exercise.sets.map((s,i)=><div key={s.id} style={{padding:"6px 0",overflowWrap:"anywhere"}}><strong>Set {i+1}: {ex.isCardio?s.duration+" min":s.weight+" kg × "+s.reps}</strong>{s.note&&<p style={{color:t.sub,fontSize:13}}>{s.note}</p>}<button style={S.dashedBtn} onClick={()=>setSetDraft({reps:String(s.reps||10),weight:String(s.weight||0),duration:String(s.duration||30),note:""})}>Use values</button></div>) : <p style={{color:t.sub}}>No previous sets logged.</p>}
+          </div>
           {ex.sets.length > 0 && (
             <div style={{ marginBottom: 20 }}>
               <p style={S.label}>Logged Sets</p>
               {ex.sets.map((s, i) => {
                 const isEd = editingSet?.setId === s.id;
                 return (
-                  <div key={s.id} style={{ display: "flex", alignItems: "center", gap: 10, background: isEd ? t.accentLt : t.card, border: "1.5px solid " + (isEd ? t.accent : t.border), borderRadius: 12, padding: "14px 16px", marginBottom: 8 }}>
+                  <div key={s.id} style={{ display: "flex", alignItems: "center", gap: 10, flexWrap:"wrap", background: isEd ? t.accentLt : t.card, border: "1.5px solid " + (isEd ? t.accent : t.border), borderRadius: 12, padding: "14px 16px", marginBottom: 8 }}>
                     <span style={{ width: 30, height: 30, borderRadius: "50%", background: t.accentLt, color: t.accent, fontSize: 13, fontWeight: 700, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>{i + 1}</span>
                     {isEd ? (
                       <>
@@ -536,15 +558,16 @@ export default function App() {
                             <span style={{ color: t.sub, fontSize: 11 }}>kg</span>
                           </div>
                         )}
+                        <input aria-label="Edit set note" style={{...S.inlineInput,flexBasis:"100%"}} value={editingSet.note} onChange={e=>setEditingSet(p=>({...p,note:e.target.value}))} placeholder="Set note"/>
                         <button style={{ background: t.accent, color: "#fff", border: "none", borderRadius: 8, padding: "8px 12px", fontWeight: 700, fontSize: 15, cursor: "pointer" }} onClick={() => {
-                          if (ex.isCardio) updateSet(s.id, { duration: parseInt(editingSet.duration) || 0 });
-                          else updateSet(s.id, { reps: parseInt(editingSet.reps) || 0, weight: parseFloat(editingSet.weight) || 0 });
+                          if (ex.isCardio) updateSet(s.id, { duration: parseInt(editingSet.duration) || 0, note:editingSet.note });
+                          else updateSet(s.id, { reps: parseInt(editingSet.reps) || 0, weight: parseFloat(editingSet.weight) || 0, note:editingSet.note });
                         }}>✓</button>
                         <button style={{ background: "none", border: "none", color: t.sub, fontSize: 20, cursor: "pointer" }} onClick={() => setEditingSet(null)}>✕</button>
                       </>
                     ) : (
                       <>
-                        <button style={{ flex: 1, display: "flex", alignItems: "center", gap: 4, background: "none", border: "none", padding: 0, cursor: "pointer", fontFamily: "inherit" }} onClick={() => setEditingSet(ex.isCardio ? { setId: s.id, duration: String(s.duration || 0) } : { setId: s.id, reps: String(s.reps), weight: String(s.weight || 0) })}>
+                        <button style={{ flex: 1, display: "flex", alignItems: "center", gap: 4, background: "none", border: "none", padding: 0, cursor: "pointer", fontFamily: "inherit" }} onClick={() => setEditingSet(ex.isCardio ? { setId: s.id, duration: String(s.duration || 0), note:s.note||"" } : { setId: s.id, reps: String(s.reps), weight: String(s.weight || 0), note:s.note||"" })}>
                           <span style={{ fontSize: 15, fontWeight: 600, color: t.text }}>{ex.isCardio ? (s.duration + " min") : (s.reps + "×" + (s.weight > 0 ? s.weight + "kg" : "BW"))}</span>
                           {s.note ? <span style={{ fontSize: 11, color: t.sub, marginLeft: 6, fontStyle: "italic" }}>"{s.note}"</span> : null}
                           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke={t.sub} strokeWidth="2" strokeLinecap="round" style={{ marginLeft: "auto", flexShrink: 0 }}><path d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7" /><path d="M18.5 2.5a2.1 2.1 0 013 3L12 15l-4 1 1-4 9.5-9.5z" /></svg>
@@ -651,7 +674,7 @@ export default function App() {
         <div style={S.topBar}>
           <button style={S.iconBtn} onClick={() => { setScreen("home"); setViewDay(null); }}><BackArrow color={t.text} /></button>
           <h2 style={{ fontSize: 18, fontWeight: 700, margin: 0, flex: 1, textAlign: "center", color: t.text }}>{fmtDate(w.date)}</h2>
-          {isToday ? <button style={{ background: t.accentLt, color: t.accent, border: "1px solid " + t.accentMd, borderRadius: 8, padding: "6px 14px", fontSize: 14, fontWeight: 700, cursor: "pointer", fontFamily: "inherit" }} onClick={() => setScreen("pick")}>+ Add</button> : <div style={{ width: 50 }} />}
+          {true ? <button style={{ background: t.accentLt, color: t.accent, border: "1px solid " + t.accentMd, borderRadius: 8, padding: "6px 14px", fontSize: 14, fontWeight: 700, cursor: "pointer", fontFamily: "inherit" }} onClick={() => setScreen("pick")}>+ Add</button> : <div style={{ width: 50 }} />}
         </div>
         <div style={S.scrollBody}>
           <div style={{ display: "flex", gap: 8, marginBottom: 16 }}>
@@ -662,10 +685,11 @@ export default function App() {
               </div>
             ))}
           </div>
+          <button style={{...S.dashedBtn,marginBottom:12,color:t.danger}} onClick={()=>{if(confirm("Delete this entire workout?")){save({workouts:data.workouts.filter(x=>x.id!==w.id)});setViewDay(null);setScreen("home");}}}>Delete workout</button>
           {w.exercises.length === 0 ? (
             <div style={{ textAlign: "center", padding: "40px 16px" }}>
               <p style={{ fontSize: 14, color: t.sub }}>No exercises yet</p>
-              {isToday && <button style={S.primaryBtn} onClick={() => setScreen("pick")}>Add Exercise</button>}
+              {<button style={S.primaryBtn} onClick={() => setScreen("pick")}>Add Exercise</button>}
             </div>
           ) : (
             <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
@@ -890,6 +914,7 @@ export default function App() {
 
         {homeTab === "history" && (
           <>
+            <label style={{display:"block",marginTop:12,color:t.sub}}>Open or log a past workout <input aria-label="Workout date" style={{...S.inlineInput,width:"100%"}} type="date" max={todayK} value="" onChange={e=>openPastDay(e.target.value)}/></label>
             {sortedWorkouts.length === 0 ? (
               <div style={{ textAlign: "center", padding: "48px" }}><p style={{ fontSize: 14, color: t.sub }}>No workouts yet</p></div>
             ) : (
@@ -975,6 +1000,12 @@ export default function App() {
           </div>
         )}
 
+        <div style={{...S.card,marginTop:24}}>
+          <p style={S.label}>Data backup</p>
+          <p style={{fontSize:13,color:t.sub}}>Saved on this device. Export regularly to Files or cloud storage.</p>
+          <button style={S.dashedBtn} onClick={exportData}>Export complete backup</button>
+          <label style={{...S.dashedBtn,display:"block"}}>Restore backup<input style={{display:"block",width:"100%",marginTop:8}} type="file" accept=".json,application/json" onChange={importData}/></label>
+        </div>
         <div style={{ height: 30 }} />
       </div>
       {ToastEl}
