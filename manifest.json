@@ -4,8 +4,8 @@
   "description": "Personal exercise tracker",
   "start_url": "./",
   "display": "standalone",
-  "background_color": "#f5f3ef",
-  "theme_color": "#d96b4e",
+  "background_color": "#111214",
+  "theme_color": "#111214",
   "orientation": "portrait",
   "icons": [
     {
@@ -19,6 +19,12 @@
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any maskable"
+    },
+    {
+      "src": "logo.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
     }
   ],
   "scope": "./",
