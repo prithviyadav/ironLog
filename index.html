@@ -154,7 +154,7 @@ function App() {
 
   const t = dark ? darkTheme : lightTheme;
 
-  const allGroups = {};
+  const allGroups = Object.create(null);
   Object.entries(DEFAULT_GROUPS).forEach(([g, { emoji, exercises }]) => {
     allGroups[g] = { emoji, exercises: [...exercises] };
   });
@@ -235,14 +235,14 @@ function App() {
 
   const addCustomToGroup = (group) => {
     const n = customName.trim(); if (!n) return;
-    const next = { ...customData, groups: { ...customData.groups } };
+    const next = { ...customData, groups: Object.assign(Object.create(null),customData.groups) };
     if (!next.groups[group]) next.groups[group] = [];
     if (!next.groups[group].includes(n)) next.groups[group].push(n);
     saveCustom(next); addExercise(n, group); setCustomName(""); setAddingCustomTo(null);
   };
 
   const addNewGroup = () => {
-    const n = newGroupName.trim(); if (!n) return;
+    const n = newGroupName.trim(); if (!n || ["__proto__","constructor","prototype"].includes(n)) return;
     const next = { ...customData, groups: { ...customData.groups, [n]: customData.groups[n] || [] } };
     if (newGroupIsCardio && !next.cardioGroups.includes(n)) next.cardioGroups = [...next.cardioGroups, n];
     saveCustom(next); setNewGroupName(""); setAddingGroup(false); setNewGroupIsCardio(false); setSelectedGroup(n); flash(n + " created");
@@ -253,8 +253,10 @@ function App() {
     return data.workouts.find(w => w.id === editCtx.workoutId)?.exercises.find(e => e.id === editCtx.exerciseId) || null;
   };
 
+  const validSet = (ex,s) => ex.isCardio ? Number.isInteger(Number(s.duration)) && Number(s.duration)>0 : Number.isInteger(Number(s.reps)) && Number(s.reps)>0 && Number.isFinite(Number(s.weight)) && Number(s.weight)>=0;
   const addSet = () => {
     const ex = getFreshEx(); if (!ex) return;
+    if (!validSet(ex,setDraft)) { flash("Enter valid reps, weight or duration"); return; }
     const newWeight = parseFloat(setDraft.weight) || 0;
     const s = ex.isCardio
       ? { id: Date.now(), duration: parseInt(setDraft.duration) || 0, note: setDraft.note }
@@ -373,7 +375,7 @@ function App() {
     setViewDay(w.id);setScreen("dayDetail");
   };
   const logBodyWeight = () => {
-    const w = parseFloat(bwInput); if (!w) return;
+    const w = Number(bwInput); if (!Number.isFinite(w)||w<=0) return;
     const updated = bodyWeights.filter(b => b.date !== todayK);
     updated.push({ date: todayK, weight: w });
     updated.sort((a, b) => new Date(a.date) - new Date(b.date));
@@ -443,7 +445,7 @@ function App() {
       let sessions = 0, totalSets = 0, totalVol = 0;
       data.workouts.forEach(w => {
         const d = new Date(w.date);
-        if (d >= start && d <= end) {
+        if (dayKey(d) >= dayKey(start) && dayKey(d) <= dayKey(end) && w.exercises.some(e=>e.sets.length)) {
           sessions++;
           w.exercises.forEach(e => {
             totalSets += e.sets.length;
@@ -560,6 +562,7 @@ function App() {
                         )}
                         <input aria-label="Edit set note" style={{...S.inlineInput,flexBasis:"100%"}} value={editingSet.note} onChange={e=>setEditingSet(p=>({...p,note:e.target.value}))} placeholder="Set note"/>
                         <button style={{ background: t.accent, color: "#fff", border: "none", borderRadius: 8, padding: "8px 12px", fontWeight: 700, fontSize: 15, cursor: "pointer" }} onClick={() => {
+                          if (!validSet(ex,editingSet)) { flash("Invalid set values"); return; }
                           if (ex.isCardio) updateSet(s.id, { duration: parseInt(editingSet.duration) || 0, note:editingSet.note });
                           else updateSet(s.id, { reps: parseInt(editingSet.reps) || 0, weight: parseFloat(editingSet.weight) || 0, note:editingSet.note });
                         }}>✓</button>
